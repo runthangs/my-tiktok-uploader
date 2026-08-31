@@ -11,7 +11,7 @@ set -euo pipefail
 
 VIDEO_FILE="${1:?Usage: trigger_upload.sh <video_file> <caption>}"
 CAPTION="${2:?Usage: trigger_upload.sh <video_file> <caption>}"
-REPO="${GITHUB_REPO:-runthangs/my-tiktok-uploader}"
+REPO="${GITHUB_REPO:-runthangs/public-tiktok-uploader}"
 
 if [ ! -f "$VIDEO_FILE" ]; then
     echo "ERROR: File not found: $VIDEO_FILE"
