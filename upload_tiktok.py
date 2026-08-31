@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""TikTok uploader using Playwright. Runs in GitHub Actions (plenty of RAM)."""
-import os
-import sys
-import asyncio
+import os, sys, asyncio
 from pathlib import Path
 from playwright.async_api import async_playwright
 from playwright_stealth import Stealth
 
 async def upload(video_path: Path, caption: str):
     session_id = os.environ.get('TIKTOK_SESSIONID')
-    session_id_ss = os.environ.get('TIKTOK_SESSIONID_SS', session_id)
-
     if not session_id:
         print('[TikTok] ERROR: TIKTOK_SESSIONID not set')
         return False
 
-    print(f'[TikTok] Uploading {video_path.name} ({video_path.stat().st_size} bytes)')
+    file_size = video_path.stat().st_size
+    print(f'[TikTok] Uploading {video_path.name} ({file_size} bytes)')
+
+    if file_size < 100000:
+        print(f'[TikTok] WARNING: File too small ({file_size} bytes), likely not a real video')
+        return False
 
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True)
         context = await browser.new_context(viewport={'width': 1440, 'height': 900})
         await context.add_cookies([
             {'name': 'sessionid', 'value': session_id, 'domain': '.tiktok.com', 'path': '/'},
-            {'name': 'sessionid_ss', 'value': session_id_ss, 'domain': '.tiktok.com', 'path': '/'},
+            {'name': 'sessionid_ss', 'value': session_id, 'domain': '.tiktok.com', 'path': '/'},
         ])
         page = await context.new_page()
         await Stealth().apply_stealth_async(page)
@@ -41,7 +41,7 @@ async def upload(video_path: Path, caption: str):
         try:
             print('[TikTok] Navigating to TikTok Studio upload...')
             await page.goto('https://www.tiktok.com/tiktokstudio/upload?lang=en', wait_until='domcontentloaded', timeout=60000)
-            await asyncio.sleep(8)
+            await asyncio.sleep(15)
 
             # Cookie consent
             try:
@@ -51,27 +51,29 @@ async def upload(video_path: Path, caption: str):
                     await asyncio.sleep(2)
             except: pass
 
-            # Find file input
-            fi = page.locator('input[type="file"]')
-            c = await fi.count()
-            print(f'[TikTok] File inputs: {c}')
-
-            if c == 0:
-                ub = page.locator('div:has-text("Select file"), button:has-text("Select file")')
-                if await ub.count() > 0:
-                    await ub.first.click()
-                    await asyncio.sleep(3)
-                    fi = page.locator('input[type="file"]')
-                    c = await fi.count()
-                    print(f'[TikTok] After click: {c}')
+            # Find file input - try multiple times
+            for attempt in range(3):
+                fi = page.locator('input[type="file"]')
+                c = await fi.count()
+                print(f'[TikTok] Attempt {attempt+1}: {c} file inputs')
+                if c > 0:
+                    break
+                # Try clicking upload area
+                for sel in ['div:has-text("Select file")', 'button:has-text("Select file")', 'span:has-text("Select file")']:
+                    el = page.locator(sel)
+                    if await el.count() > 0:
+                        await el.first.click()
+                        await asyncio.sleep(3)
+                        break
+                await asyncio.sleep(5)
 
             if c > 0:
                 await fi.first.set_input_files(str(video_path))
                 print('[TikTok] File selected, waiting for processing...')
-                await asyncio.sleep(15)
+                await asyncio.sleep(20)
 
                 # Set caption
-                for sel in ['div[contenteditable="true"]', 'div[data-placeholder*="caption"]', 'div[data-placeholder*="Caption"]']:
+                for sel in ['div[contenteditable="true"]', 'div[data-placeholder*="caption"]']:
                     el = page.locator(sel)
                     if await el.count() > 0:
                         await el.first.click()
@@ -82,7 +84,6 @@ async def upload(video_path: Path, caption: str):
 
                 await asyncio.sleep(3)
 
-                # Post
                 post = page.locator('button:has-text("Post"), button:has-text("Publish")')
                 if await post.count() > 0:
                     await post.first.click()
@@ -98,7 +99,7 @@ async def upload(video_path: Path, caption: str):
                     print('[TikTok] No Post button found')
                     await page.screenshot(path='debug.png')
             else:
-                print('[TikTok] No file input found')
+                print('[TikTok] No file input found after retries')
                 await page.screenshot(path='debug.png')
 
         except Exception as e:
