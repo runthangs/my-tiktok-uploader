@@ -1,0 +1,11 @@
+*.mp4
+*.mov
+*.avi
+*.mkv
+.env
+*.env
+debug.png
+error.png
+.tiktok_upload_state/
+__pycache__/
+*.pyc
