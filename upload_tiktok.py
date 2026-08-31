@@ -39,7 +39,6 @@ async def upload(video_path: Path, caption: str):
         page.on('response', on_response)
 
         try:
-            # Try regular upload page first (lighter than Studio)
             urls_to_try = [
                 'https://www.tiktok.com/upload?lang=en',
                 'https://www.tiktok.com/tiktokstudio/upload?lang=en',
@@ -50,10 +49,27 @@ async def upload(video_path: Path, caption: str):
                 await page.goto(upload_url, wait_until='domcontentloaded', timeout=60000)
                 await asyncio.sleep(10)
 
-                # Check if logged in
                 if 'login' in page.url.lower():
-                    print(f'[TikTok] Not logged in, trying next URL')
+                    print(f'[TikTok] Not logged in')
                     continue
+
+                # Dismiss onboarding overlays
+                for _ in range(3):
+                    try:
+                        overlay = page.locator('.react-joyride__overlay, [data-test-id=overlay], div[role=presentation][data-test-id=overlay]')
+                        if await overlay.count() > 0:
+                            print('[TikTok] Dismissing overlay...')
+                            # Try clicking Skip/Done/Next buttons
+                            for btn_text in ['Skip', 'Done', 'Next', 'Got it', 'Close']:
+                                btn = page.locator(f'button:has-text("{btn_text}")')
+                                if await btn.count() > 0:
+                                    await btn.first.click(force=True)
+                                    await asyncio.sleep(1)
+                                    break
+                            # Also try pressing Escape
+                            await page.keyboard.press('Escape')
+                            await asyncio.sleep(1)
+                    except: pass
 
                 # Cookie consent
                 try:
@@ -63,18 +79,21 @@ async def upload(video_path: Path, caption: str):
                         await asyncio.sleep(2)
                 except: pass
 
+                # Remove overlay via JS
+                await page.evaluate('document.querySelectorAll(".react-joyride__overlay, .react-joyride__spotlight").forEach(e => e.remove())')
+                await asyncio.sleep(1)
+
                 # Find file input
                 fi = page.locator('input[type="file"]')
                 c = await fi.count()
                 print(f'[TikTok] File inputs: {c}')
 
                 if c == 0:
-                    # Try clicking upload area
                     for sel in ['div:has-text("Select file")', 'button:has-text("Select file")', 'span:has-text("Select file")', 'div:has-text("Upload")']:
                         el = page.locator(sel)
                         if await el.count() > 0:
                             try:
-                                await el.first.click(timeout=5000)
+                                await el.first.click(force=True, timeout=5000)
                                 await asyncio.sleep(3)
                             except: pass
                     fi = page.locator('input[type="file"]')
@@ -86,11 +105,10 @@ async def upload(video_path: Path, caption: str):
                     print('[TikTok] File selected, waiting...')
                     await asyncio.sleep(15)
 
-                    # Set caption
                     for sel in ['div[contenteditable="true"]', 'div[data-placeholder*="caption"]']:
                         el = page.locator(sel)
                         if await el.count() > 0:
-                            await el.first.click()
+                            await el.first.click(force=True)
                             await el.first.fill('')
                             await el.first.type(caption[:2200], delay=30)
                             print(f'[TikTok] Caption set via {sel}')
@@ -100,7 +118,7 @@ async def upload(video_path: Path, caption: str):
 
                     post = page.locator('button:has-text("Post"), button:has-text("Publish")')
                     if await post.count() > 0:
-                        await post.first.click()
+                        await post.first.click(force=True)
                         print('[TikTok] Post clicked, waiting...')
                         await asyncio.sleep(20)
                         if publish_confirmed[0]:
