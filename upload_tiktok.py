@@ -14,7 +14,7 @@ async def upload(video_path: Path, caption: str):
     print(f'[TikTok] Uploading {video_path.name} ({file_size} bytes)')
 
     if file_size < 100000:
-        print(f'[TikTok] WARNING: File too small ({file_size} bytes), likely not a real video')
+        print(f'[TikTok] WARNING: File too small ({file_size} bytes)')
         return False
 
     async with async_playwright() as p:
@@ -39,68 +39,82 @@ async def upload(video_path: Path, caption: str):
         page.on('response', on_response)
 
         try:
-            print('[TikTok] Navigating to TikTok Studio upload...')
-            await page.goto('https://www.tiktok.com/tiktokstudio/upload?lang=en', wait_until='domcontentloaded', timeout=60000)
-            await asyncio.sleep(15)
+            # Try regular upload page first (lighter than Studio)
+            urls_to_try = [
+                'https://www.tiktok.com/upload?lang=en',
+                'https://www.tiktok.com/tiktokstudio/upload?lang=en',
+            ]
 
-            # Cookie consent
-            try:
-                btn = page.locator('button:has-text("Allow all"), button:has-text("Decline")').first
-                if await btn.count() > 0 and await btn.is_visible():
-                    await btn.click(force=True)
-                    await asyncio.sleep(2)
-            except: pass
+            for upload_url in urls_to_try:
+                print(f'[TikTok] Trying: {upload_url}')
+                await page.goto(upload_url, wait_until='domcontentloaded', timeout=60000)
+                await asyncio.sleep(10)
 
-            # Find file input - try multiple times
-            for attempt in range(3):
+                # Check if logged in
+                if 'login' in page.url.lower():
+                    print(f'[TikTok] Not logged in, trying next URL')
+                    continue
+
+                # Cookie consent
+                try:
+                    btn = page.locator('button:has-text("Allow all"), button:has-text("Decline")').first
+                    if await btn.count() > 0 and await btn.is_visible():
+                        await btn.click(force=True)
+                        await asyncio.sleep(2)
+                except: pass
+
+                # Find file input
                 fi = page.locator('input[type="file"]')
                 c = await fi.count()
-                print(f'[TikTok] Attempt {attempt+1}: {c} file inputs')
+                print(f'[TikTok] File inputs: {c}')
+
+                if c == 0:
+                    # Try clicking upload area
+                    for sel in ['div:has-text("Select file")', 'button:has-text("Select file")', 'span:has-text("Select file")', 'div:has-text("Upload")']:
+                        el = page.locator(sel)
+                        if await el.count() > 0:
+                            try:
+                                await el.first.click(timeout=5000)
+                                await asyncio.sleep(3)
+                            except: pass
+                    fi = page.locator('input[type="file"]')
+                    c = await fi.count()
+                    print(f'[TikTok] After click: {c}')
+
                 if c > 0:
-                    break
-                # Try clicking upload area
-                for sel in ['div:has-text("Select file")', 'button:has-text("Select file")', 'span:has-text("Select file")']:
-                    el = page.locator(sel)
-                    if await el.count() > 0:
-                        await el.first.click()
-                        await asyncio.sleep(3)
-                        break
-                await asyncio.sleep(5)
+                    await fi.first.set_input_files(str(video_path))
+                    print('[TikTok] File selected, waiting...')
+                    await asyncio.sleep(15)
 
-            if c > 0:
-                await fi.first.set_input_files(str(video_path))
-                print('[TikTok] File selected, waiting for processing...')
-                await asyncio.sleep(20)
+                    # Set caption
+                    for sel in ['div[contenteditable="true"]', 'div[data-placeholder*="caption"]']:
+                        el = page.locator(sel)
+                        if await el.count() > 0:
+                            await el.first.click()
+                            await el.first.fill('')
+                            await el.first.type(caption[:2200], delay=30)
+                            print(f'[TikTok] Caption set via {sel}')
+                            break
 
-                # Set caption
-                for sel in ['div[contenteditable="true"]', 'div[data-placeholder*="caption"]']:
-                    el = page.locator(sel)
-                    if await el.count() > 0:
-                        await el.first.click()
-                        await el.first.fill('')
-                        await el.first.type(caption[:2200], delay=30)
-                        print(f'[TikTok] Caption set via {sel}')
-                        break
+                    await asyncio.sleep(3)
 
-                await asyncio.sleep(3)
-
-                post = page.locator('button:has-text("Post"), button:has-text("Publish")')
-                if await post.count() > 0:
-                    await post.first.click()
-                    print('[TikTok] Post clicked, waiting...')
-                    await asyncio.sleep(20)
-                    if publish_confirmed[0]:
-                        print('[TikTok] SUCCESS - publish confirmed')
+                    post = page.locator('button:has-text("Post"), button:has-text("Publish")')
+                    if await post.count() > 0:
+                        await post.first.click()
+                        print('[TikTok] Post clicked, waiting...')
+                        await asyncio.sleep(20)
+                        if publish_confirmed[0]:
+                            print('[TikTok] SUCCESS - publish confirmed')
+                        else:
+                            print('[TikTok] Submitted (no network confirm)')
+                        await browser.close()
+                        return True
                     else:
-                        print('[TikTok] Submitted (no network confirm)')
-                    await browser.close()
-                    return True
+                        print('[TikTok] No Post button found')
+                        await page.screenshot(path='debug.png')
                 else:
-                    print('[TikTok] No Post button found')
+                    print('[TikTok] No file input found')
                     await page.screenshot(path='debug.png')
-            else:
-                print('[TikTok] No file input found after retries')
-                await page.screenshot(path='debug.png')
 
         except Exception as e:
             print(f'[TikTok] Error: {e}')

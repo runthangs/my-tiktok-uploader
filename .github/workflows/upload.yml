@@ -37,3 +37,11 @@ jobs:
           TIKTOK_SESSIONID: ${{ secrets.TIKTOK_SESSIONID }}
           TIKTOK_SESSIONID_SS: ${{ secrets.TIKTOK_SESSIONID_SS }}
         run: python upload_tiktok.py video.mp4 "${{ github.event.inputs.caption }}"
+
+      - name: Upload debug artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tiktok-debug
+          path: "*.png"
+          if-no-files-found: ignore
